@@ -82,6 +82,7 @@ export async function forEachVideoFrame(
         video.removeEventListener('ended', onEnded)
         video.removeEventListener('error', onError)
         signal?.removeEventListener('abort', onAbort)
+        document.removeEventListener('visibilitychange', onVisibility)
         video.pause()
         if (error === undefined) resolve()
         else reject(error)
@@ -89,6 +90,17 @@ export async function forEachVideoFrame(
       const onEnded = () => settle()
       const onError = () => settle(new Error('The recording could not be played to the end.'))
       const onAbort = () => settle(new DOMException('Aborted', 'AbortError'))
+      const play = () =>
+        video.play().catch((e: unknown) => {
+          // A pause() while play() is pending rejects it with AbortError; that is the visibility handler, not a failure.
+          if (!(e instanceof DOMException && e.name === 'AbortError')) settle(e)
+        })
+      // A hidden tab stops painting, so frame callbacks stop while the video plays on and its frames would pass unscanned.
+      const onVisibility = () => {
+        if (settled) return
+        if (document.hidden) video.pause()
+        else void play()
+      }
       if (signal?.aborted) {
         onAbort()
         return
@@ -96,6 +108,7 @@ export async function forEachVideoFrame(
       video.addEventListener('ended', onEnded)
       video.addEventListener('error', onError)
       signal?.addEventListener('abort', onAbort)
+      document.addEventListener('visibilitychange', onVisibility)
       const onVideoFrame: VideoFrameRequestCallback = (_now, meta) => {
         if (settled) return
         const started = performance.now()
@@ -112,7 +125,7 @@ export async function forEachVideoFrame(
         video.requestVideoFrameCallback(onVideoFrame)
       }
       video.requestVideoFrameCallback(onVideoFrame)
-      video.play().catch(settle)
+      if (!document.hidden) void play()
     })
     onProgress?.({ done: total, total })
   } finally {

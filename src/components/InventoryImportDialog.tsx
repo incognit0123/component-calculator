@@ -208,6 +208,7 @@ export function InventoryImportDialog({ pieces, onClose, onReview }: Props) {
               value={status.progress?.done ?? 0}
               max={status.progress?.total ?? 1}
             />
+            <p className="text-xs text-gray-400">Reading pauses while this tab is in the background.</p>
             <button type="button" onClick={() => abort.current?.abort()} className="self-start text-sm text-gray-300 hover:text-white">
               Cancel
             </button>
