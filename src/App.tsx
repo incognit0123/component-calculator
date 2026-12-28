@@ -12,30 +12,34 @@ import { StatsSummary, type StatsTab } from './components/StatsSummary'
 import { isResultStale } from './utils/resultStale'
 import { UnusedPiecesSection } from './components/UnusedPiecesSection'
 import { PanelShell } from './components/PanelShell'
+import { BOARD_SPECS, type BoardKey } from './data/boards'
 import {
   maxBonusLinesForLevel,
   type MountLevel,
 } from './data/lineBonuses'
 import {
+  canLimitBoost,
   DEFAULT_MOUNT_KEY,
   isMountKey,
   MOUNT_KEYS,
   MOUNTS,
   type MountKey,
+  type MountLimitBoostMap,
 } from './data/mounts'
 import { SCORE_STAT_KEYS, STAT_KEYS, zeroStats } from './data/stats'
 import { MIN_PIECE_CELLS } from './data/shapes'
 import type { Piece, StatTotals } from './data/types'
+import { isUniversalModuleLevel, UNIVERSAL_MODULE_KEY } from './data/universalModule'
 import { usePersistedState } from './hooks/usePersistedState'
 import { useOptimizer } from './hooks/useOptimizer'
 import { boardBits } from './optimizer/board'
 import type { BoardResult, OptimizerInput } from './optimizer/types'
 
 import {
-  STATS_KEY, PIECES_KEY, MOUNT_LEVELS_KEY, SELECTED_MOUNT_KEY,
-  UNLOCKED_MOUNTS_KEY, OPTIMIZE_SCOPE_KEY, FULL_LIMIT_KEY, PROFILES_KEY,
+  STATS_KEY, PIECES_KEY, MOUNT_LEVELS_KEY, MOUNT_LIMIT_BOOSTS_KEY, SELECTED_MOUNT_KEY,
+  UNLOCKED_MOUNTS_KEY, OPTIMIZE_SCOPE_KEY, FULL_LIMIT_KEY, PROFILES_KEY, UNIVERSAL_MODULE_LEVEL_KEY,
   encodeConfig, decodeConfig, legacySeededMountLevels, legacySeededUnlocked,
-  isMountLevelMap, isUnlockedMap, isOptimizeScope,
+  isMountLevelMap, isMountLimitBoostMap, isUnlockedMap, isOptimizeScope,
   type MountLevelMap, type UnlockedMap, type SavedProfile, type ExportedConfig,
 } from './utils/config'
 
@@ -81,6 +85,16 @@ export default function App() {
     legacySeededMountLevels(),
     isMountLevelMap,
   )
+  const [mountLimitBoosts, setMountLimitBoosts] = usePersistedState<MountLimitBoostMap>(
+    MOUNT_LIMIT_BOOSTS_KEY,
+    {},
+    isMountLimitBoostMap,
+  )
+  const [universalModuleLevel, setUniversalModuleLevel] = usePersistedState(
+    UNIVERSAL_MODULE_LEVEL_KEY,
+    0,
+    isUniversalModuleLevel,
+  )
   const [unlockedMounts, setUnlockedMounts] = usePersistedState<UnlockedMap>(
     UNLOCKED_MOUNTS_KEY,
     legacySeededUnlocked(),
@@ -117,7 +131,7 @@ export default function App() {
   // whenever a new result arrives. Distinct from the Mount Panel's
   // selectedMountKey — switching the displayed result board doesn't change
   // what the player has equipped in their game.
-  const [displayedMountKey, setDisplayedMountKey] = useState<MountKey | null>(
+  const [displayedMountKey, setDisplayedMountKey] = useState<BoardKey | null>(
     null,
   )
   const [activeStatsTab, setActiveStatsTab] = useState<string>('all')
@@ -130,7 +144,7 @@ export default function App() {
     : null
   const equippedResultBoard = result?.boards.find((board) => board.isEquipped)
   const lineBonusNotes = equippedResultBoard
-    ? (MOUNTS[equippedResultBoard.mountKey].lineBonusNotes ?? []).filter((note) =>
+    ? (BOARD_SPECS[equippedResultBoard.mountKey].lineBonusNotes ?? []).filter((note) =>
         equippedResultBoard.linesFilled >= note.minLines && equippedResultBoard.mountLevel >= note.unlockedAtLevel,
       )
     : []
@@ -150,7 +164,8 @@ export default function App() {
   }, [result])
 
   const unlockedKeys = MOUNT_KEYS.filter((k) => unlockedMounts[k])
-  const unlockedCount = unlockedKeys.length
+  const unlockedBoardCount = unlockedKeys.length + Number(universalModuleLevel > 0)
+  const moduleLevelForRun = optimizeScope === 'allUnlocked' ? universalModuleLevel : 0
   const runMountKeys = [selectedMountKey]
   if (optimizeScope === 'allUnlocked') {
     runMountKeys.push(...unlockedKeys.filter((key) => key !== selectedMountKey))
@@ -159,10 +174,17 @@ export default function App() {
     mountKey: key,
     mountLevel: mountLevels[key],
     isEquipped: key === selectedMountKey,
+    limitBoost: key !== selectedMountKey && canLimitBoost(key, mountLevels[key])
+      ? mountLimitBoosts[key] ?? 0
+      : 0,
   }))
 
   const handleMountLevelChange = (key: MountKey, level: MountLevel) => {
     setMountLevels((prev) => ({ ...prev, [key]: level }))
+  }
+
+  const handleMountLimitBoostChange = (key: MountKey, limitBoost: number) => {
+    setMountLimitBoosts((prev) => ({ ...prev, [key]: limitBoost }))
   }
 
   const handleUnlockedChange = (key: MountKey, unlocked: boolean) => {
@@ -184,6 +206,7 @@ export default function App() {
       currentStats: { ...currentStats },
       pieces: pieces.map((piece) => ({ ...piece })),
       mountConfigs,
+      universalModuleLevel: moduleLevelForRun || undefined,
       timeBudgetMs: fullTimeLimit.enabled ? fullTimeLimit.seconds * 1000 : undefined,
     }
     setRunInput(input)
@@ -203,7 +226,7 @@ export default function App() {
     return result.boards.find((b) => b.mountKey === displayedMountKey) ?? null
   }, [result, displayedMountKey])
 
-  const displayedMount = displayedBoard ? MOUNTS[displayedBoard.mountKey] : null
+  const displayedMount = displayedBoard ? BOARD_SPECS[displayedBoard.mountKey] : null
 
   // Every result view uses the inventory captured at the start of its run.
   // Later edits must not mix new pieces with old placements, stats or scores.
@@ -222,22 +245,25 @@ export default function App() {
   )
   const setupChanged = !!result && !status.running && !!runInput && (
     SCORE_STAT_KEYS.some((key) => (resultStats[key] ?? 0) !== (currentStats[key] ?? 0)) ||
+    moduleLevelForRun !== (runInput.universalModuleLevel ?? 0) ||
     mountConfigs.length !== runInput.mountConfigs.length ||
     mountConfigs.some((mount, index) => {
       const previous = runInput.mountConfigs[index]
-      return mount.mountKey !== previous.mountKey || mount.mountLevel !== previous.mountLevel
+      return mount.mountKey !== previous.mountKey || mount.mountLevel !== previous.mountLevel ||
+        mount.limitBoost !== previous.limitBoost
     })
   )
   const resultStale = inventoryChanged || setupChanged
 
   const boardCapacity = result?.boards.reduce(
-    (total, board) => total + boardBits(MOUNTS[board.mountKey].cols) / MIN_PIECE_CELLS,
+    (total, board) => total + boardBits(BOARD_SPECS[board.mountKey].cols, board.rows) / MIN_PIECE_CELLS,
     0,
   ) ?? 0
   const placedCount = result?.boards.reduce((total, board) => total + board.placements.length, 0) ?? 0
   const finishedResult = status.result?.stopReason === 'cancelled' ? null : status.result
-  const includesAllUnlocked = finishedResult?.boards.length === unlockedKeys.length &&
-    unlockedKeys.every((key) => finishedResult.boards.some((board) => board.mountKey === key))
+  const includesAllUnlocked = finishedResult?.boards.length === unlockedBoardCount &&
+    unlockedKeys.every((key) => finishedResult.boards.some((board) => board.mountKey === key)) &&
+    (universalModuleLevel === 0 || finishedResult.boards.some((board) => board.mountKey === UNIVERSAL_MODULE_KEY))
   const mergeResult = finishedResult && !finishedResult.truncated && !resultStale && includesAllUnlocked
     ? finishedResult
     : null
@@ -278,7 +304,7 @@ export default function App() {
     const tabs: StatsTab[] = []
     if (result.boards.length > 1) tabs.push({ id: 'all', label: 'All mounts' })
     for (const b of result.boards) {
-      const m = MOUNTS[b.mountKey]
+      const m = BOARD_SPECS[b.mountKey]
       tabs.push({
         id: b.mountKey,
         label: b.isEquipped ? `${m.name} (equipped)` : m.name,
@@ -297,8 +323,8 @@ export default function App() {
         buffsFromPieces: aggregatePieceBuffs(result.boards),
         secondaryValues: equippedBoard?.buffsFromLines ?? zeroStats(),
         secondaryKind: 'lines' as const,
-        secondaryLabel: equippedBoard && MOUNTS[equippedBoard.mountKey].lineBonusTiers.some((tier) => tier.minLines === 0) ? '+ Mount' : '+ Lines',
-        secondaryPending: equippedBoard ? MOUNTS[equippedBoard.mountKey].lineBonusesPending === true : false,
+        secondaryLabel: equippedBoard && BOARD_SPECS[equippedBoard.mountKey].lineBonusTiers.some((tier) => tier.minLines === 0) ? '+ Mount' : '+ Lines',
+        secondaryPending: equippedBoard ? BOARD_SPECS[equippedBoard.mountKey].lineBonusesPending === true : false,
         roundContributions: true,
       }
     }
@@ -311,8 +337,8 @@ export default function App() {
         buffsFromPieces: board.buffsFromPieces,
         secondaryValues: board.buffsFromLines,
         secondaryKind: 'lines' as const,
-        secondaryLabel: MOUNTS[board.mountKey].lineBonusTiers.some((tier) => tier.minLines === 0) ? '+ Mount' : '+ Lines',
-        secondaryPending: MOUNTS[board.mountKey].lineBonusesPending === true,
+        secondaryLabel: BOARD_SPECS[board.mountKey].lineBonusTiers.some((tier) => tier.minLines === 0) ? '+ Mount' : '+ Lines',
+        secondaryPending: BOARD_SPECS[board.mountKey].lineBonusesPending === true,
         roundContributions: false,
       }
     }
@@ -335,6 +361,8 @@ export default function App() {
         pieces,
         selectedMountKey,
         mountLevels,
+        mountLimitBoosts,
+        universalModuleLevel,
         unlockedMounts,
         optimizeScope,
         fullTimeLimit,
@@ -343,10 +371,12 @@ export default function App() {
       currentStats,
       fullTimeLimit,
       mountLevels,
+      mountLimitBoosts,
       optimizeScope,
       pieces,
       selectedMountKey,
       unlockedMounts,
+      universalModuleLevel,
     ],
   )
 
@@ -369,6 +399,8 @@ export default function App() {
     setPieces(parsed.pieces)
     setSelectedMountKey(parsed.selectedMountKey)
     setMountLevels(parsed.mountLevels)
+    setMountLimitBoosts(parsed.mountLimitBoosts ?? {})
+    setUniversalModuleLevel(parsed.universalModuleLevel ?? 0)
     setUnlockedMounts(parsed.unlockedMounts)
     setOptimizeScope(parsed.optimizeScope)
     setFullTimeLimit(parsed.fullTimeLimit)
@@ -566,9 +598,13 @@ export default function App() {
               selectedMount={selectedMountKey}
               unlocked={unlockedMounts}
               levels={mountLevels}
+              limitBoosts={mountLimitBoosts}
+              universalModuleLevel={universalModuleLevel}
               onSelectMount={setSelectedMountKey}
               onUnlockedChange={handleUnlockedChange}
               onLevelChange={handleMountLevelChange}
+              onLimitBoostChange={handleMountLimitBoostChange}
+              onUniversalModuleLevelChange={setUniversalModuleLevel}
             />
           </div>
 
@@ -581,7 +617,7 @@ export default function App() {
               fullTimeLimit={fullTimeLimit}
               onFullTimeLimitChange={setFullTimeLimit}
               phase={status.progress?.phase}
-              multipleMountsUnlocked={unlockedCount > 1}
+              multipleMountsUnlocked={unlockedBoardCount > 1}
               scope={optimizeScope}
               onScopeChange={setOptimizeScope}
               boardCount={mountConfigs.length}
@@ -614,6 +650,11 @@ export default function App() {
                     {note.text}
                   </p>
                 ))}
+                {result.boards.some((board) => board.mountKey === UNIVERSAL_MODULE_KEY) && (
+                  <p className="text-xs text-gray-300" role="note">
+                    The module contributes component stats at 100%. Mount Surge is outside this board score.
+                  </p>
+                )}
                 {status.running && (
                   <div className="text-xs text-accent italic">
                     Preliminary result (still working)…
@@ -643,7 +684,7 @@ export default function App() {
                     <span className="font-semibold">
                       Time limit too low for{' '}
                       {timedOutBoards
-                        .map((b) => MOUNTS[b.mountKey].name)
+                        .map((b) => BOARD_SPECS[b.mountKey].name)
                         .join(', ')}
                       .
                     </span>{' '}
@@ -658,7 +699,7 @@ export default function App() {
                     <span className="font-semibold">
                       Time limit reached for{' '}
                       {partialBoards
-                        .map((b) => MOUNTS[b.mountKey].name)
+                        .map((b) => BOARD_SPECS[b.mountKey].name)
                         .join(', ')}
                       .
                     </span>{' '}
@@ -711,6 +752,7 @@ export default function App() {
                     pieces={resultPieces}
                     placements={displayedBoard.placements}
                     cols={displayedMount.cols}
+                    rows={displayedBoard.rows}
                     maxHighlightedLines={
                       displayedBoard.isEquipped
                         ? maxBonusLinesForLevel(
@@ -725,7 +767,7 @@ export default function App() {
                 {showPreviews && (
                   <div className="flex justify-center gap-3 flex-wrap">
                     {result.boards.map((board) => {
-                      const m = MOUNTS[board.mountKey]
+                      const m = BOARD_SPECS[board.mountKey]
                       const label = board.isEquipped
                         ? `${m.name} (equipped)`
                         : `${m.name} · ${board.syncRate}% sync`
@@ -735,6 +777,7 @@ export default function App() {
                           pieces={resultPieces}
                           placements={board.placements}
                           cols={m.cols}
+                          rows={board.rows}
                           active={board.mountKey === displayedMountKey}
                           onClick={() => setDisplayedMountKey(board.mountKey)}
                           label={label}

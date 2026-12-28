@@ -1,8 +1,9 @@
 import { BUFF_TABLE } from '../data/buffTable'
-import { MOUNTS } from '../data/mounts'
+import { BOARD_SPECS } from '../data/boards'
 import { MIN_PIECE_CELLS, SHAPE_ROTATIONS } from '../data/shapes'
 import { DEBUFF_PRIORITY, debuffPriorityFor, prefersDebuffs, zeroStats } from '../data/stats'
 import type { Piece, StatTotals } from '../data/types'
+import { UNIVERSAL_MODULE_KEY } from '../data/universalModule'
 import { bitFor, boardBits, countFullRows, placementsForShape } from './board'
 import { addPieceBuffs, evaluateBoards } from './scoring'
 import type { BoardResult, OptimizerResult, Placement } from './types'
@@ -28,10 +29,12 @@ function movePiecesToHigherSyncBoards(
   currentStats: StatTotals,
   opts: RefineOptions,
 ): void {
-  const widths = boards.map((board) => MOUNTS[board.mountKey].cols)
-  const receivers = boards.map((_, index) => index).filter((index) =>
-    boards[index].syncRate > 100 && boards[index].placements.length * MIN_PIECE_CELLS < boardBits(widths[index]),
-  )
+  const widths = boards.map((board) => BOARD_SPECS[board.mountKey].cols)
+  const receivers = boards.map((_, index) => index).filter((index) => {
+    const board = boards[index]
+    return (board.syncRate > 100 || board.mountKey === UNIVERSAL_MODULE_KEY) &&
+      board.placements.length * MIN_PIECE_CELLS < boardBits(widths[index], board.rows)
+  })
   if (receivers.length === 0) return
 
   const occupied = boards.map((board, index) => board.placements.reduce(
@@ -45,7 +48,7 @@ function movePiecesToHigherSyncBoards(
       for (const placement of donor.placements) {
         if (performance.now() >= opts.deadline || opts.isCancelled?.()) return
         const piece = byId.get(placement.pieceId)!
-        const slot = placementsForShape(piece.shape, widths[to]).find(({ mask }) => (mask & occupied[to]) === 0n)
+        const slot = placementsForShape(piece.shape, widths[to], boards[to].rows).find(({ mask }) => (mask & occupied[to]) === 0n)
         if (!slot) continue
 
         const source = boards[from]
@@ -57,13 +60,13 @@ function movePiecesToHigherSyncBoards(
           ...source,
           placements: source.placements.filter((placed) => placed.pieceId !== piece.id),
           buffsFromPieces: { ...source.buffsFromPieces, [piece.stat]: source.buffsFromPieces[piece.stat] - buff },
-          linesFilled: countFullRows(sourceMask, widths[from]),
+          linesFilled: countFullRows(sourceMask, widths[from], source.rows),
         }
         boards[to] = {
           ...destination,
           placements: [...destination.placements, { pieceId: piece.id, rotation: slot.rotation, row: slot.row, col: slot.col }],
           buffsFromPieces: { ...destination.buffsFromPieces, [piece.stat]: destination.buffsFromPieces[piece.stat] + buff },
-          linesFilled: countFullRows(destinationMask, widths[to]),
+          linesFilled: countFullRows(destinationMask, widths[to], destination.rows),
         }
         const { score } = evaluateBoards(currentStats, boards)
         if (score <= bestScore) {

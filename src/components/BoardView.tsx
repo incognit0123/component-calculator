@@ -18,6 +18,7 @@ interface Props {
   placements: Placement[]
   /** Number of board columns (mount-dependent: 7, 9, or 12). */
   cols: number
+  rows?: number
   /** Max number of full rows to highlight as scoring (cap from mount level). */
   maxHighlightedLines: number
   cellSize?: number
@@ -38,6 +39,7 @@ export function BoardView({
   pieces,
   placements,
   cols,
+  rows = BOARD_ROWS,
   maxHighlightedLines,
   cellSize = 44,
 }: Props) {
@@ -68,10 +70,10 @@ export function BoardView({
     })
   }
 
-  const rowMask = fullRowsMask(occ, cols)
+  const rowMask = fullRowsMask(occ, cols, rows)
 
   const boardWidth = cols * cellSize
-  const boardHeight = BOARD_ROWS * cellSize
+  const boardHeight = rows * cellSize
   const outerInset = Math.max(2, Math.round(cellSize * 0.09))
   const bandWidth = Math.max(3, Math.round(cellSize * 0.13))
   const innerInset = outerInset + bandWidth
@@ -110,7 +112,7 @@ export function BoardView({
             shapeRendering="crispEdges"
           />
         ))}
-        {Array.from({ length: BOARD_ROWS }).map((_, i) =>
+        {Array.from({ length: rows }).map((_, i) =>
           i === 0 ? null : (
             <line
               key={`h-${i}`}
@@ -128,7 +130,7 @@ export function BoardView({
         {(() => {
           let highlighted = 0
           const cap = Math.max(0, maxHighlightedLines)
-          return Array.from({ length: BOARD_ROWS }).map((_, r) => {
+          return Array.from({ length: rows }).map((_, r) => {
             const rowFull = (rowMask & (1 << r)) !== 0
             if (!rowFull || highlighted >= cap) return null
             highlighted++

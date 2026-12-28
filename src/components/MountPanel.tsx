@@ -2,7 +2,11 @@ import {
   MAX_MOUNT_LEVEL,
   type MountLevel,
 } from '../data/lineBonuses'
-import { MOUNT_KEYS, MOUNTS, syncRateFor, type MountKey } from '../data/mounts'
+import {
+  canLimitBoost, LIMIT_BOOST_SYNC_BONUSES, MOUNT_KEYS, MOUNTS, syncRateFor,
+  type MountKey, type MountLimitBoostMap,
+} from '../data/mounts'
+import { mountEnergyFor, UNIVERSAL_MODULE_COLS, UNIVERSAL_MODULE_LEVELS } from '../data/universalModule'
 import { PanelShell } from './PanelShell'
 import { MountUpgradeGuide } from './MountUpgradeGuide'
 
@@ -10,9 +14,13 @@ interface Props {
   selectedMount: MountKey
   unlocked: Record<MountKey, boolean>
   levels: Record<MountKey, MountLevel>
+  limitBoosts: MountLimitBoostMap
+  universalModuleLevel: number
   onSelectMount: (key: MountKey) => void
   onUnlockedChange: (key: MountKey, unlocked: boolean) => void
   onLevelChange: (key: MountKey, level: MountLevel) => void
+  onLimitBoostChange: (key: MountKey, level: number) => void
+  onUniversalModuleLevelChange: (level: number) => void
 }
 
 interface StarSlot {
@@ -202,14 +210,20 @@ export function MountPanel({
   selectedMount,
   unlocked,
   levels,
+  limitBoosts,
+  universalModuleLevel,
   onSelectMount,
   onUnlockedChange,
   onLevelChange,
+  onLimitBoostChange,
+  onUniversalModuleLevelChange,
 }: Props) {
   const unlockedCount = MOUNT_KEYS.reduce(
     (n, key) => (unlocked[key] ? n + 1 : n),
     0,
   )
+  const mountEnergy = mountEnergyFor(levels, unlocked)
+  const module = UNIVERSAL_MODULE_LEVELS[universalModuleLevel]
 
   return (
     <PanelShell title="Mounts">
@@ -218,9 +232,14 @@ export function MountPanel({
           selectedMount={selectedMount}
           unlocked={unlocked}
           levels={levels}
+          limitBoosts={limitBoosts}
+          universalModuleLevel={universalModuleLevel}
+          mountEnergy={mountEnergy}
           onSelectMount={onSelectMount}
           onUnlockedChange={onUnlockedChange}
           onLevelChange={onLevelChange}
+          onLimitBoostChange={onLimitBoostChange}
+          onUniversalModuleLevelChange={onUniversalModuleLevelChange}
         />
       </header>
       <div className="flex flex-col gap-3 mt-1">
@@ -230,7 +249,8 @@ export function MountPanel({
             const isUnlocked = unlocked[key]
             const isSelected = key === selectedMount
             const level = levels[key]
-            const syncRate = syncRateFor(key, level)
+            const limitBoost = limitBoosts[key] ?? 0
+            const syncRate = syncRateFor(key, level, limitBoost)
             // Don't allow locking the last unlocked mount; selected mount can
             // be locked too — App auto-switches selection to another unlocked.
             const lockToggleDisabled = isUnlocked && unlockedCount <= 1
@@ -281,6 +301,22 @@ export function MountPanel({
                   disabled={!isUnlocked}
                   onChange={(lv) => onLevelChange(key, lv)}
                 />
+                {isUnlocked && canLimitBoost(key, level) && (
+                  <label className="flex items-center gap-1.5 text-xs text-gray-300">
+                    Limit Boost
+                    <select
+                      aria-label={`${mount.name} Limit Boost`}
+                      className="app-input px-1.5 py-0.5 text-xs"
+                      title="Limit Boost increases sync when this mount is unequipped."
+                      value={limitBoost}
+                      onChange={(event) => onLimitBoostChange(key, Number(event.target.value))}
+                    >
+                      {LIMIT_BOOST_SYNC_BONUSES.map((_, boostLevel) => (
+                        <option key={boostLevel} value={boostLevel}>{boostLevel}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {mount.lineBonusesPending && (
                   <div className="text-[11px] text-gray-400 text-center">
                     Line bonuses: TBA
@@ -298,6 +334,35 @@ export function MountPanel({
             )
           })}
         </div>
+        <section aria-label="Universal Component Module" className="panel-inner p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Universal Component Module</h3>
+              <p className="mt-1 text-xs text-gray-300">
+                {mountEnergy} Mount Energy · {module.rows ? `${module.rows} unlocked rows × ${UNIVERSAL_MODULE_COLS} columns` : 'Locked'}
+              </p>
+            </div>
+            <label className="flex items-center gap-1.5 text-xs text-gray-300">
+              Level
+              <select
+                aria-label="Universal Component Module level"
+                className="app-input px-2 py-1 text-xs"
+                value={universalModuleLevel}
+                onChange={(event) => onUniversalModuleLevelChange(Number(event.target.value))}
+              >
+                {UNIVERSAL_MODULE_LEVELS.map((_, level) => (
+                  <option key={level} value={level}>{level || 'Locked'}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p className="mt-2 text-xs text-gray-400">
+            Record your in-game level, then run <strong>All unlocked mounts</strong> to fill the shared board from your inventory.
+          </p>
+          {mountEnergy < module.energy && (
+            <p className="mt-1 text-xs text-amber-300">In game, level {universalModuleLevel} requires {module.energy} Mount Energy.</p>
+          )}
+        </section>
       </div>
     </PanelShell>
   )

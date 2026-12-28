@@ -1,4 +1,4 @@
-import type { LineBonusTier, MountLevel } from './lineBonuses'
+import { MAX_MOUNT_LEVEL, type LineBonusTier, type MountLevel } from './lineBonuses'
 import electricScooterIcon from '../assets/icons/mounts/electric_scooter.webp'
 import techHoverboardIcon from '../assets/icons/mounts/tech_hoverboard.webp'
 import doomsteedIcon from '../assets/icons/mounts/doomsteed.webp'
@@ -49,6 +49,22 @@ export const MOUNT_KEYS: MountKey[] = [
 ]
 
 export const DEFAULT_MOUNT_KEY: MountKey = 'electricScooter'
+
+export const LEGENDARY_MOUNTS = ['ruinWarskitter', 'netherflameStalker', 'doomsteed'] as const
+export type MountLimitBoostMap = Partial<Record<MountKey, number>>
+
+// Expo's cumulative sync bonuses and per-level shard costs for Limit Boost.
+export const LIMIT_BOOST_SYNC_BONUSES = [0, 3, 7, 12, 17, 23, 29, 36, 44, 52, 61] as const
+export const LIMIT_BOOST_SHARD_COSTS = [0, 12, 20, 28, 36, 44, 52, 60, 68, 76, 84] as const
+export const MAX_LIMIT_BOOST = LIMIT_BOOST_SYNC_BONUSES.length - 1
+
+export function isLegendaryMount(key: MountKey): key is (typeof LEGENDARY_MOUNTS)[number] {
+  return LEGENDARY_MOUNTS.some((mount) => mount === key)
+}
+
+export function canLimitBoost(key: MountKey, level: MountLevel): boolean {
+  return level === MAX_MOUNT_LEVEL && isLegendaryMount(key)
+}
 
 const ELECTRIC_SCOOTER_TIERS: LineBonusTier[] = [
   { minLines: 1, unlockedAtLevel: 0, bonus: { toWeakened: 10 } },
@@ -199,9 +215,10 @@ export const MOUNTS: Record<MountKey, MountSpec> = {
   },
 }
 
-/** Sync-rate percentage for a mount at the given level. */
-export function syncRateFor(key: MountKey, level: MountLevel): number {
-  return MOUNTS[key].syncRates[level]
+/** Sync-rate percentage for a mount when synced. */
+export function syncRateFor(key: MountKey, level: MountLevel, limitBoost = 0): number {
+  const boost = canLimitBoost(key, level) ? LIMIT_BOOST_SYNC_BONUSES[limitBoost] ?? 0 : 0
+  return MOUNTS[key].syncRates[level] + boost
 }
 
 export function isMountKey(value: unknown): value is MountKey {

@@ -129,10 +129,31 @@ describe('solveAll', () => {
     expect(ruin.buffsFromLines).toEqual(zeroStats())
   })
 
+  it('prioritizes boosted synced boards and scores pieces at the boosted rate', async () => {
+    const inventory = Array.from({ length: 15 }, () => mk('I', 'legend', 'skillDamage'))
+    const result = await solveAll(inventory, zeroStats(), [
+      equippedScooter,
+      { mountKey: 'doomsteed', mountLevel: 8, isEquipped: false },
+      { mountKey: 'ruinWarskitter', mountLevel: 8, isEquipped: false, limitBoost: 10 },
+      { mountKey: 'netherflameStalker', mountLevel: 7, isEquipped: false, limitBoost: 10 },
+    ])
+
+    expect(result.boards.map(({ mountKey, syncRate }) => [mountKey, syncRate])).toEqual([
+      ['electricScooter', 100], ['ruinWarskitter', 261], ['doomsteed', 200], ['netherflameStalker', 175],
+    ])
+    const [equipped, boosted] = result.boards
+    expect(boosted.placements.length).toBeGreaterThan(0)
+    expect(equipped.placements.length + boosted.placements.length).toBe(inventory.length)
+    expect(result.afterScore).toBeCloseTo(formula({
+      ...equipped.buffsFromLines,
+      skillDamage: equipped.placements.length * 42 + boosted.placements.length * 42 * 2.61,
+    }), 8)
+  })
+
   it('includes the known Shield, Chilled and Boss bonuses when Ruinous is equipped', async () => {
     const inventory = Array.from({ length: 24 }, () => mk('I', 'good', 'skillDamage'))
     const result = await solveAll(inventory, zeroStats(), [
-      { mountKey: 'ruinWarskitter', mountLevel: 8, isEquipped: true },
+      { mountKey: 'ruinWarskitter', mountLevel: 8, isEquipped: true, limitBoost: 10 },
     ])
     expect(result.boards[0].linesFilled).toBe(8)
     expect(result.boards[0].syncRate).toBe(100)

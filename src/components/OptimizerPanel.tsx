@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { MOUNTS, type MountKey } from '../data/mounts'
+import { BOARD_SPECS, type BoardKey } from '../data/boards'
 import { PanelShell } from './PanelShell'
 import type { SearchPhase } from '../optimizer/types'
 
@@ -39,9 +39,9 @@ interface Props {
   /** Authoritative board count from the optimizer (overrides the prop fallback). */
   progressBoardCount?: number
   /** Mount being optimized right now. */
-  currentMountKey?: MountKey
+  currentMountKey?: BoardKey
   /** Mounts whose boards are already finished, in solve order. */
-  finishedMountKeys?: MountKey[]
+  finishedMountKeys?: BoardKey[]
 }
 
 interface BarProps {
@@ -56,9 +56,9 @@ interface BarProps {
   boardIndex?: number
   boardCount?: number
   /** Mount being optimized right now. */
-  currentMountKey?: MountKey
+  currentMountKey?: BoardKey
   /** Mounts whose boards are already finished, in solve order. */
-  finishedMountKeys?: MountKey[]
+  finishedMountKeys?: BoardKey[]
 }
 
 /** Largest share of a board's segment the (unreliable) fraction may fill. */
@@ -101,7 +101,7 @@ function ProgressBar({
     MAX_PARTIAL_FILL,
     Math.max(0, fractionComplete ?? 0),
   )
-  const currentMount = currentMountKey ? MOUNTS[currentMountKey] : null
+  const currentMount = currentMountKey ? BOARD_SPECS[currentMountKey] : null
   const finished = finishedMountKeys ?? []
 
   // One segment per board: finished boards are full, the current board shows
@@ -146,7 +146,7 @@ function ProgressBar({
           <div key={seg.n} className="flex-1 min-w-0">
             <div
               className="h-2.5 rounded-full bg-bg-line overflow-hidden"
-              title={seg.key ? MOUNTS[seg.key].name : `Board ${seg.n}`}
+              title={seg.key ? BOARD_SPECS[seg.key].name : `Board ${seg.n}`}
             >
               <div
                 className={`h-full bg-accent ${seg.isCurrent ? 'animate-pulse' : ''}`}
@@ -158,7 +158,7 @@ function ProgressBar({
             </div>
             {total > 1 && (
               <div className="text-[10px] text-gray-500 mt-0.5 truncate">
-                {seg.key ? MOUNTS[seg.key].name : '·'}
+                {seg.key ? BOARD_SPECS[seg.key].name : '·'}
               </div>
             )}
           </div>

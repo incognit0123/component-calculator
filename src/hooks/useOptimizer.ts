@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { MountKey } from '../data/mounts'
+import type { BoardKey } from '../data/boards'
 import type {
   OptimizerInput,
   OptimizerResult,
@@ -14,7 +14,7 @@ export interface OptimizerStatus {
   progress: {
     explored: number
     partial: OptimizerResult
-    currentMountKey?: MountKey
+    currentMountKey?: BoardKey
     fractionComplete?: number
     boardIndex?: number
     boardCount?: number

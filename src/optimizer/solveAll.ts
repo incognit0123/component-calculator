@@ -1,6 +1,8 @@
+import type { BoardKey } from '../data/boards'
 import { syncRateFor, type MountKey } from '../data/mounts'
 import { SCORE_STAT_KEYS, STAT_KEYS, debuffPriorityFor, zeroStats } from '../data/stats'
 import type { Piece, StatTotals } from '../data/types'
+import { UNIVERSAL_MODULE_KEY, UNIVERSAL_MODULE_LEVELS } from '../data/universalModule'
 import { addPieceBuffs, cloneStats, evaluateBoards, formula } from './scoring'
 import { solve } from './solve'
 import { refineAllocation } from './refine'
@@ -14,6 +16,7 @@ import type {
 
 export interface SolveAllOptions {
   isCancelled?: () => boolean
+  universalModuleLevel?: number
   /**
    * Reports best-so-far across the orchestration. `currentMountKey` is the
    * mount being optimized at the moment progress was emitted.
@@ -23,7 +26,7 @@ export interface SolveAllOptions {
   onProgress?: (
     best: OptimizerResult,
     explored: number,
-    currentMountKey: MountKey,
+    currentMountKey: BoardKey,
     fractionComplete: number,
     boardIndex: number,
     boardCount: number,
@@ -36,6 +39,8 @@ export interface SolveAllOptions {
   /** Forwarded to each board's `solve()`; see `SolveOptions.patience`. */
   patience?: number
 }
+
+type BoardConfig = Pick<BoardResult, 'mountKey' | 'mountLevel' | 'isEquipped' | 'rows'>
 
 /**
  * Multi-board optimizer.
@@ -69,12 +74,7 @@ export async function solveAll(
       !Number.isFinite(currentStats.vulnerability ?? 0) || (currentStats.vulnerability ?? 0) < 0) {
     throw new Error('solveAll: current stats must be finite non-negative percentages')
   }
-  const configs = [...mountConfigs].sort((a, b) =>
-    Number(b.isEquipped) - Number(a.isEquipped) ||
-    syncRateFor(b.mountKey, b.mountLevel) - syncRateFor(a.mountKey, a.mountLevel),
-  )
-  const equipped = configs[0]
-  const seed = await solveBoards(inventory, currentStats, configs, {
+  const seed = await solveBoards(inventory, currentStats, mountConfigs, {
     ...opts,
     onProgress: (best, explored, key, fraction, index, count) => opts.onProgress?.(
       best, explored, key, fraction, index, count, 'boards',
@@ -87,7 +87,7 @@ export async function solveAll(
     started,
     deadline: performance.now() + 750,
     isCancelled: opts.isCancelled,
-    onProgress: (best, explored) => opts.onProgress?.(best, explored, equipped.mountKey, 0, 1, 1, 'refining'),
+    onProgress: (best, explored) => opts.onProgress?.(best, explored, seed.equippedMountKey, 0, 1, 1, 'refining'),
   })
   return { ...refined, elapsedMs: performance.now() - started }
 }
@@ -105,16 +105,20 @@ async function solveBoards(
     throw new Error('solveAll: mountConfigs must contain exactly one isEquipped mount')
   }
 
-  // Equipped first, then non-equipped descending by sync rate. Stable on ties.
-  const order: { config: MountConfig; syncRatePct: number }[] = [
+  const shared: { config: BoardConfig; syncRatePct: number }[] = mountConfigs
+    .filter((c) => !c.isEquipped)
+    .map((c) => ({ config: c, syncRatePct: syncRateFor(c.mountKey, c.mountLevel, c.limitBoost) }))
+  const module = UNIVERSAL_MODULE_LEVELS[opts.universalModuleLevel ?? 0]
+  if (module?.rows) {
+    shared.unshift({
+      config: { mountKey: UNIVERSAL_MODULE_KEY, mountLevel: 0, isEquipped: false, rows: module.rows },
+      syncRatePct: 100,
+    })
+  }
+  // Equipped first, then shared boards by contribution. Stable on ties.
+  const order: typeof shared = [
     { config: equipped, syncRatePct: 100 },
-    ...mountConfigs
-      .filter((c) => !c.isEquipped)
-      .map((c) => ({
-        config: c,
-        syncRatePct: syncRateFor(c.mountKey, c.mountLevel),
-      }))
-      .sort((a, b) => b.syncRatePct - a.syncRatePct),
+    ...shared.sort((a, b) => b.syncRatePct - a.syncRatePct),
   ]
 
   const runningStats = cloneStats(currentStats)
@@ -196,6 +200,7 @@ async function solveBoards(
     const solved = await solve(remainingInventory, runningStats, {
       mountKey: config.mountKey,
       mountLevel: config.mountLevel,
+      rows: config.rows,
       pieceBuffMultiplier: multiplier,
       disableLineBonuses: !isEquipped,
       debuffPriority,
@@ -246,9 +251,12 @@ async function solveBoards(
   }
 }
 
-function emptyBoardResult(config: MountConfig, syncRatePct: number): BoardResult {
+function emptyBoardResult(config: BoardConfig, syncRatePct: number): BoardResult {
   return {
-    ...config,
+    mountKey: config.mountKey,
+    mountLevel: config.mountLevel,
+    isEquipped: config.isEquipped,
+    ...(config.rows !== undefined && { rows: config.rows }),
     syncRate: syncRatePct,
     placements: [],
     buffsFromPieces: zeroStats(),
@@ -265,7 +273,7 @@ function emptyBoardResult(config: MountConfig, syncRatePct: number): BoardResult
  */
 function makeBoardResult(
   solved: BoardSolveResult,
-  config: MountConfig,
+  config: BoardConfig,
   syncRatePct: number,
   inventoryAtSolve: Piece[],
 ): BoardResult {
@@ -281,6 +289,7 @@ function makeBoardResult(
     mountKey: config.mountKey,
     mountLevel: config.mountLevel,
     isEquipped: config.isEquipped,
+    ...(config.rows !== undefined && { rows: config.rows }),
     syncRate: syncRatePct,
     placements: solved.placements,
     buffsFromPieces: unscaledBuffs,

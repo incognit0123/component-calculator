@@ -10,7 +10,11 @@ describe('Ruinous Warskitter mount controls', () => {
   it('shows the original game artwork and allows unlocking and selecting Ruinous', () => {
     const unlocked = Object.fromEntries(MOUNT_KEYS.map((key) => [key, key === 'electricScooter'])) as Record<MountKey, boolean>
     const levels = Object.fromEntries(MOUNT_KEYS.map((key) => [key, 0])) as Record<MountKey, MountLevel>
-    const props = { selectedMount: 'electricScooter' as const, unlocked, levels, onSelectMount: vi.fn(), onUnlockedChange: vi.fn(), onLevelChange: vi.fn() }
+    const props = {
+      selectedMount: 'electricScooter' as const, unlocked, levels, limitBoosts: {}, universalModuleLevel: 0,
+      onSelectMount: vi.fn(), onUnlockedChange: vi.fn(), onLevelChange: vi.fn(), onLimitBoostChange: vi.fn(),
+      onUniversalModuleLevelChange: vi.fn(),
+    }
     const { rerender } = render(<MountPanel {...props} />)
     const locked = screen.getByRole('button', { name: 'Ruinous Warskitter (locked)' })
     expect(locked).toBeDisabled()
@@ -23,6 +27,7 @@ describe('Ruinous Warskitter mount controls', () => {
     const select = screen.getByRole('button', { name: 'Select Ruinous Warskitter' })
     expect(select).toBeEnabled()
     expect(within(select.parentElement!).getByText('60%')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Ruinous Warskitter Limit Boost' })).not.toBeInTheDocument()
     fireEvent.click(select)
     expect(props.onSelectMount).toHaveBeenCalledWith('ruinWarskitter')
 

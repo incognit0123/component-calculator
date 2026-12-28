@@ -3,7 +3,8 @@ import {
   type LineBonusTier,
   type MountLevel,
 } from '../data/lineBonuses'
-import { DEFAULT_MOUNT_KEY, MOUNTS, type MountKey } from '../data/mounts'
+import { BOARD_SPECS, type BoardKey } from '../data/boards'
+import { DEFAULT_MOUNT_KEY } from '../data/mounts'
 import { MIN_PIECE_CELLS, SHAPE_KEYS } from '../data/shapes'
 import { debuffPriorityFor, zeroStats } from '../data/stats'
 import type { Piece, ShapeKey, StatKey, StatTotals } from '../data/types'
@@ -28,8 +29,9 @@ import { BOARD_ROWS } from './types'
 import type { BoardSolveResult, Placement, SearchStopReason } from './types'
 
 export interface SolveOptions {
-  mountKey?: MountKey
+  mountKey?: BoardKey
   mountLevel?: MountLevel
+  rows?: number
   isCancelled?: () => boolean
   /**
    * Called as the solver makes progress. `fractionComplete` is in [0, 1] and
@@ -111,9 +113,10 @@ export async function solve(
   opts: SolveOptions = {},
 ): Promise<BoardSolveResult> {
   const started = performance.now()
-  const mountKey: MountKey = opts.mountKey ?? DEFAULT_MOUNT_KEY
-  const mount = MOUNTS[mountKey]
+  const mountKey = opts.mountKey ?? DEFAULT_MOUNT_KEY
+  const mount = BOARD_SPECS[mountKey]
   const cols = mount.cols
+  const rows = opts.rows ?? BOARD_ROWS
   // Non-equipped mounts don't grant line bonuses — pass an empty tier list to
   // every downstream consumer rather than threading a separate flag, so a
   // single code path covers both regimes.
@@ -125,7 +128,7 @@ export async function solve(
   const deadline =
     opts.timeBudgetMs != null ? started + opts.timeBudgetMs : Infinity
 
-  const totalCells = boardBits(cols)
+  const totalCells = boardBits(cols, rows)
   const geometricMaxPieces = Math.floor(totalCells / MIN_PIECE_CELLS)
 
   const ctx: SolveContext = {
@@ -133,6 +136,7 @@ export async function solve(
     currentStats,
     mountKey,
     cols,
+    rows,
     tiers,
     mountLevel,
     pieceBuffMultiplier,
@@ -173,8 +177,9 @@ export async function solve(
 interface SolveContext {
   inventory: Piece[]
   currentStats: StatTotals
-  mountKey: MountKey
+  mountKey: BoardKey
   cols: number
+  rows: number
   tiers: LineBonusTier[]
   mountLevel: MountLevel
   pieceBuffMultiplier: number
@@ -222,6 +227,7 @@ async function solveSmallInventory(ctx: SolveContext): Promise<BoardSolveResult>
     totalShapeCells(fullDist),
     ctx.maxBonusLines,
     ctx.cols,
+    ctx.rows,
   )
   const tiling = runTiling(ctx, fullDist, target)
   if (tiling && tiling.lines >= target) {
@@ -258,6 +264,7 @@ async function solveSmallInventory(ctx: SolveContext): Promise<BoardSolveResult>
         totalShapeCells(droppedDist),
         ctx.maxBonusLines,
         ctx.cols,
+        ctx.rows,
       ),
     )
     if (!droppedTiling) continue
@@ -313,7 +320,7 @@ async function solveFullInventory(
     dist,
     ub: estimator.estimate(
       dist,
-      effectiveLineTarget(totalShapeCells(dist), ctx.maxBonusLines, ctx.cols),
+      effectiveLineTarget(totalShapeCells(dist), ctx.maxBonusLines, ctx.cols, ctx.rows),
     ),
   }))
   queue.sort((a, b) => b.ub - a.ub)
@@ -349,6 +356,7 @@ async function solveFullInventory(
       totalShapeCells(entry.dist),
       ctx.maxBonusLines,
       ctx.cols,
+      ctx.rows,
     )
 
     ctx.distProcessed++
@@ -411,7 +419,7 @@ interface QueueEntry {
 }
 
 /**
- * Tiling depends only on (cols, shape mix, line target), not on pieces or
+ * Tiling depends only on (board dimensions, shape mix, line target), not on pieces or
  * stats, so results are reusable across boards and re-runs. Aborted searches
  * (deadline hit) are not cached since a null there means "gave up".
  */
@@ -422,10 +430,11 @@ function cachedTile(
   dist: ShapeCounts,
   target: number,
 ): TilingResult | null {
-  const key = `${ctx.cols}|${target}|${SHAPE_KEYS.map((s) => dist[s]).join(',')}`
+  const key = `${ctx.cols}|${ctx.rows}|${target}|${SHAPE_KEYS.map((s) => dist[s]).join(',')}`
   const hit = tilingCache.get(key)
   if (hit !== undefined) return hit
   const searched = searchTiling(dist, ctx.cols, target, {
+    rows: ctx.rows,
     deadline: ctx.deadline,
     isCancelled: ctx.isCancelled,
   })
@@ -446,6 +455,7 @@ function recordTilingStop(ctx: SolveContext, reason: 'nodeLimit' | 'timeLimit' |
 
 function runTiling(ctx: SolveContext, dist: ShapeCounts, target: number): TilingResult | null {
   const searched = searchTiling(dist, ctx.cols, target, {
+    rows: ctx.rows,
     deadline: ctx.deadline,
     isCancelled: ctx.isCancelled,
   })
@@ -462,14 +472,9 @@ function effectiveLineTarget(
   cellsToPlace: number,
   maxBonusLines: number,
   cols: number,
+  rows: number,
 ): number {
-  const totalCells = BOARD_ROWS * cols
-  const emptyCells = Math.max(0, totalCells - cellsToPlace)
-  const geometricMax = Math.max(
-    0,
-    BOARD_ROWS - Math.ceil(emptyCells / cols),
-  )
-  return Math.min(maxBonusLines, geometricMax)
+  return Math.min(maxBonusLines, rows, Math.floor(cellsToPlace / cols))
 }
 
 function assignPiecesToSlots(

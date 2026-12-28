@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import type { MountKey } from '../data/mounts'
+import type { BoardKey } from '../data/boards'
 import { solveAll } from './solveAll'
 import type { OptimizerInput, OptimizerResult, SearchPhase, WorkerMessage } from './types'
 
@@ -26,7 +26,7 @@ ctx.addEventListener(
       const onProgress = (
         best: OptimizerResult,
         explored: number,
-        currentMountKey: MountKey,
+        currentMountKey: BoardKey,
         fractionComplete: number,
         boardIndex: number,
         boardCount: number,
@@ -50,6 +50,7 @@ ctx.addEventListener(
         input.mountConfigs,
         {
           timeBudgetMs: input.timeBudgetMs,
+          universalModuleLevel: input.universalModuleLevel,
           isCancelled: () => cancelled,
           onProgress,
         },

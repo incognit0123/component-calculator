@@ -13,6 +13,7 @@ interface Props {
   pieces: Piece[]
   placements: Placement[]
   cols: number
+  rows?: number
   /** Whether this preview is the one shown in the main board view. */
   active: boolean
   onClick: () => void
@@ -29,6 +30,7 @@ export function MountBoardPreview({
   pieces,
   placements,
   cols,
+  rows = BOARD_ROWS,
   active,
   onClick,
   label,
@@ -54,7 +56,7 @@ export function MountBoardPreview({
   }
 
   const boardWidth = cols * cellSize
-  const boardHeight = BOARD_ROWS * cellSize
+  const boardHeight = rows * cellSize
   const outerInset = Math.max(1, Math.round(cellSize * 0.09))
   const bandWidth = Math.max(1, Math.round(cellSize * 0.13))
   const innerInset = outerInset + bandWidth
@@ -93,7 +95,7 @@ export function MountBoardPreview({
             shapeRendering="crispEdges"
           />
         ))}
-        {Array.from({ length: BOARD_ROWS - 1 }).map((_, i) => (
+        {Array.from({ length: rows - 1 }).map((_, i) => (
           <line
             key={`h-${i}`}
             x1={0}

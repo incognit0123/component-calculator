@@ -2,8 +2,8 @@ import { SHAPE_ROTATIONS } from '../data/shapes'
 import type { ShapeKey } from '../data/types'
 import { BOARD_ROWS } from './types'
 
-export function boardBits(cols: number): number {
-  return BOARD_ROWS * cols
+export function boardBits(cols: number, rows = BOARD_ROWS): number {
+  return rows * cols
 }
 
 const ROW_MASK_CACHE = new Map<number, bigint>()
@@ -53,20 +53,20 @@ export function popcount(occ: bigint): number {
 }
 
 /** Count fully-occupied rows in the bitboard. */
-export function countFullRows(occ: bigint, cols: number): number {
+export function countFullRows(occ: bigint, cols: number, rows = BOARD_ROWS): number {
   const masks = fullRowMasks(cols)
   let n = 0
-  for (let r = 0; r < BOARD_ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     if ((occ & masks[r]) === masks[r]) n++
   }
   return n
 }
 
 /** Bitmask of rows that are fully filled. */
-export function fullRowsMask(occ: bigint, cols: number): number {
+export function fullRowsMask(occ: bigint, cols: number, rows = BOARD_ROWS): number {
   const masks = fullRowMasks(cols)
   let mask = 0
-  for (let r = 0; r < BOARD_ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     if ((occ & masks[r]) === masks[r]) mask |= 1 << r
   }
   return mask
@@ -85,8 +85,9 @@ const PLACEMENTS_CACHE = new Map<string, ShapePlacement[]>()
 export function placementsForShape(
   shape: ShapeKey,
   cols: number,
+  boardRows = BOARD_ROWS,
 ): ShapePlacement[] {
-  const cacheKey = `${shape}|${cols}`
+  const cacheKey = `${shape}|${cols}|${boardRows}`
   const cached = PLACEMENTS_CACHE.get(cacheKey)
   if (cached) return cached
   const rotations = SHAPE_ROTATIONS[shape]
@@ -99,7 +100,7 @@ export function placementsForShape(
       if (r + 1 > rows) rows = r + 1
       if (c + 1 > pcols) pcols = c + 1
     }
-    for (let r = 0; r + rows <= BOARD_ROWS; r++) {
+    for (let r = 0; r + rows <= boardRows; r++) {
       for (let c = 0; c + pcols <= cols; c++) {
         let mask = 0n
         for (const [dr, dc] of cells) {

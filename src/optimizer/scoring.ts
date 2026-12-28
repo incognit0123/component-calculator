@@ -2,7 +2,7 @@ import { BUFF_TABLE } from '../data/buffTable'
 import type { LineBonusTier, MountLevel } from '../data/lineBonuses'
 import { SCORE_STAT_KEYS, STAT_KEYS, zeroStats } from '../data/stats'
 import type { Piece, ScoreStatKey, StatTotals } from '../data/types'
-import { MOUNTS } from '../data/mounts'
+import { BOARD_SPECS } from '../data/boards'
 import type { BoardResult } from './types'
 
 /**
@@ -148,7 +148,7 @@ export function evaluateBoards(
     }
     const beforeLines = cloneStats(stats)
     if (board.isEquipped) {
-      applyLineBonuses(stats, board.linesFilled, MOUNTS[board.mountKey].lineBonusTiers, board.mountLevel)
+      applyLineBonuses(stats, board.linesFilled, BOARD_SPECS[board.mountKey].lineBonusTiers, board.mountLevel)
     }
     const buffsFromLines = zeroStats()
     for (const key of SCORE_STAT_KEYS) {

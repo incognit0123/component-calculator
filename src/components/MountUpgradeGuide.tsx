@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import { Modal } from 'antd'
-import type { MountLevel } from '../data/lineBonuses'
-import { MOUNTS, syncRateFor, type MountKey } from '../data/mounts'
+import { MAX_MOUNT_LEVEL, type MountLevel } from '../data/lineBonuses'
+import {
+  canLimitBoost, isLegendaryMount, LEGENDARY_MOUNTS, LIMIT_BOOST_SHARD_COSTS, MAX_LIMIT_BOOST,
+  MOUNTS, syncRateFor, type MountKey, type MountLimitBoostMap,
+} from '../data/mounts'
+import { UNIVERSAL_MODULE_LEVELS } from '../data/universalModule'
+import { UniversalModuleGuide } from './UniversalModuleGuide'
 
 // Expo's per-level costs. Entry zero is the unlock.
 const SHARDS = {
@@ -10,27 +15,35 @@ const SHARDS = {
   Legendary: [80, 20, 30, 45, 65, 100, 140, 180, 220],
 }
 const LEGENDARY_CORES = [0, 1, 1, 2, 2, 4, 4, 4, 6]
-const FIRST_LEGENDARY = 'ruinWarskitter'
-const LEGENDARY_MOUNTS: readonly MountKey[] = [FIRST_LEGENDARY, 'netherflameStalker', 'doomsteed']
+const FIRST_LEGENDARY = LEGENDARY_MOUNTS[0]
 const BASIC_MOUNTS = { Better: 'electricScooter', Excellent: 'techHoverboard' } as const
 const GRADES = ['Better', 'Excellent', 'Legendary'] as const
+const MODULE_TAB = 'Universal Module'
+const GUIDE_TABS = [...GRADES, MODULE_TAB] as const
 const STAR_LABELS = ['Zero stars', 'Yellow 1', 'Yellow 2', 'Yellow 3', 'Yellow 4', 'Red 1', 'Red 2', 'Red 3', 'Red 4']
 const ROW_BONUS_LEVELS = [2, 4, 6, 8] as const
+const LIMIT_BOOST_MILESTONES = [1, 3, 6, MAX_LIMIT_BOOST] as const
 
 type Grade = typeof GRADES[number]
 type UpgradeStep = { mount: MountKey; benefit: string } & (
   | { action: 'unlock' }
   | { action: 'equip' }
   | { action: 'upgrade'; from: MountLevel; to: MountLevel }
+  | { action: 'boost'; from: number; to: number }
 )
 
 interface Props {
   selectedMount: MountKey
   unlocked: Record<MountKey, boolean>
   levels: Record<MountKey, MountLevel>
+  limitBoosts: MountLimitBoostMap
+  universalModuleLevel: number
+  mountEnergy: number
   onSelectMount: (mount: MountKey) => void
   onUnlockedChange: (mount: MountKey, unlocked: boolean) => void
   onLevelChange: (mount: MountKey, level: MountLevel) => void
+  onLimitBoostChange: (mount: MountKey, level: number) => void
+  onUniversalModuleLevelChange: (level: number) => void
 }
 
 function basicSteps(mount: MountKey): UpgradeStep[] {
@@ -46,7 +59,7 @@ function basicSteps(mount: MountKey): UpgradeStep[] {
 function legendarySteps({ selectedMount, unlocked, levels }: Props): UpgradeStep[] {
   const owned = LEGENDARY_MOUNTS.filter((mount) => unlocked[mount])
     .sort((a, b) => levels[b] - levels[a])
-  const primary = LEGENDARY_MOUNTS.includes(selectedMount) ? selectedMount : owned[0] ?? FIRST_LEGENDARY
+  const primary = isLegendaryMount(selectedMount) ? selectedMount : owned[0] ?? FIRST_LEGENDARY
   const synced = LEGENDARY_MOUNTS.filter((mount) => mount !== primary)
     .sort((a, b) => levels[b] - levels[a])
 
@@ -77,10 +90,14 @@ function legendarySteps({ selectedMount, unlocked, levels }: Props): UpgradeStep
     ...syncUpgrades(5, 6),
     ...syncUpgrades(6, 8),
     equippedUpgrade(6, 8, 8),
+    ...LIMIT_BOOST_MILESTONES.flatMap((to, index) => synced.map((mount): UpgradeStep => ({
+      action: 'boost', mount, from: index === 0 ? 0 : LIMIT_BOOST_MILESTONES[index - 1], to,
+      benefit: `${syncRateFor(mount, MAX_MOUNT_LEVEL, to)}% sync.`,
+    }))),
   ]
 }
 
-function costForStep(costs: number[], step: UpgradeStep, currentLevel?: MountLevel): number {
+function costForStep(costs: readonly number[], step: UpgradeStep, currentLevel?: number): number {
   if (step.action === 'unlock') return costs[0]
   if (step.action === 'equip') return 0
   const from = Math.max(step.from, currentLevel ?? step.from)
@@ -91,29 +108,16 @@ function stepLabel(step: UpgradeStep): string {
   const name = MOUNTS[step.mount].name
   if (step.action === 'unlock') return `Unlock ${name}`
   if (step.action === 'equip') return `Equip ${name}`
+  if (step.action === 'boost') return `${name} to Limit Boost ${step.to}`
   return `${name} to ${STAR_LABELS[step.to]}`
 }
 
 export function MountUpgradeGuide(props: Props) {
-  const { levels, unlocked, selectedMount, onLevelChange, onSelectMount, onUnlockedChange } = props
+  const { universalModuleLevel, mountEnergy, onUniversalModuleLevelChange } = props
   const [isOpen, setIsOpen] = useState(false)
-  const [grade, setGrade] = useState<Grade>('Legendary')
-  const steps = grade === 'Legendary' ? legendarySteps(props) : basicSteps(BASIC_MOUNTS[grade])
-
-  const isDone = (step: UpgradeStep) => {
-    if (step.action === 'equip') return selectedMount === step.mount
-    if (step.action === 'unlock') return unlocked[step.mount]
-    return unlocked[step.mount] && levels[step.mount] >= step.to
-  }
-  const next = steps.find((step) => !isDone(step))
-  const shards = (step: UpgradeStep, currentLevel?: MountLevel) => costForStep(SHARDS[grade], step, currentLevel)
-  const cores = (step: UpgradeStep, currentLevel?: MountLevel) => grade === 'Legendary' ? costForStep(LEGENDARY_CORES, step, currentLevel) : 0
-
-  function recordStep(step: UpgradeStep) {
-    if (step.action === 'unlock') onUnlockedChange(step.mount, true)
-    else if (step.action === 'equip') onSelectMount(step.mount)
-    else onLevelChange(step.mount, step.to)
-  }
+  const [tab, setTab] = useState<Grade | typeof MODULE_TAB>('Legendary')
+  const nextModuleLevel = universalModuleLevel + 1
+  const nextModule = UNIVERSAL_MODULE_LEVELS[nextModuleLevel]
 
   return (
     <>
@@ -133,76 +137,123 @@ export function MountUpgradeGuide(props: Props) {
         }}
         closeIcon={<span className="text-gray-300">×</span>}
       >
-        <fieldset className="mb-4 mt-3 flex flex-wrap gap-2" aria-label="Mount grade">
-          {GRADES.map((option) => (
+        <fieldset className="mb-4 mt-3 flex flex-wrap gap-2" aria-label="Upgrade categories">
+          {GUIDE_TABS.map((option) => (
             <button
               type="button"
               key={option}
-              aria-pressed={grade === option}
-              onClick={() => setGrade(option)}
-              className={`app-button px-3 py-1.5 text-xs hover:bg-bg-elev ${grade === option ? 'border-accent bg-accent/25' : 'border-bg-line bg-bg text-gray-300'}`}
+              aria-pressed={tab === option}
+              onClick={() => setTab(option)}
+              className={`app-button px-3 py-1.5 text-xs hover:bg-bg-elev ${tab === option ? 'border-accent bg-accent/25' : 'border-bg-line bg-bg text-gray-300'}`}
             >
               {option}
             </button>
           ))}
         </fieldset>
 
-        <section aria-label="Next recommended step" aria-live="polite" className="mb-4 rounded-lg border border-accent/70 bg-accent/15 p-3 sm:p-4">
-          {next ? (
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-blue-200">Recommended next</p>
-                <h3 className="mt-1 text-base font-semibold text-white">{stepLabel(next)}</h3>
-                <p className="mt-1 text-sm text-gray-200">{next.benefit}</p>
-                {next.action !== 'equip' && (
-                  <p className="mt-1 text-xs font-semibold text-blue-100">
-                    {shards(next, levels[next.mount])} shards · {cores(next, levels[next.mount])} cores required
-                  </p>
-                )}
-              </div>
-              <button type="button" className="app-button px-3 py-1.5 text-xs" onClick={() => recordStep(next)}>
-                {next.action === 'equip' ? 'Equip in optimizer' : `Record ${next.action}`}
+        {tab === MODULE_TAB ? (
+          <UniversalModuleGuide level={universalModuleLevel} mountEnergy={mountEnergy} onLevelChange={onUniversalModuleLevelChange} />
+        ) : (
+          <>
+            {nextModule && (
+              <button type="button" className="mb-3 text-left text-xs font-medium text-blue-200 underline" onClick={() => setTab(MODULE_TAB)}>
+                Module level {nextModuleLevel} · {mountEnergy}/{nextModule.energy} Mount Energy
               </button>
-            </div>
-          ) : (
-            <p className="text-sm font-semibold text-white">All {grade.toLowerCase()} steps complete</p>
-          )}
-        </section>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-gray-300">
-            <caption className="pb-2 text-left text-gray-300">
-              Suggested upgrade order. Record upgrades after you make them in game. Costs are per step.
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col" className="px-2 pb-1">Step</th>
-                <th scope="col" className="px-2 pb-1 text-right">Shards</th>
-                <th scope="col" className="px-2 pb-1 text-right">Cores</th>
-                <th scope="col" className="px-2 pb-1">Benefit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {steps.map((step) => {
-                const label = stepLabel(step)
-                const current = step === next
-                return (
-                  <tr key={label} className={`border-t border-bg-line/70 ${current ? 'bg-accent/20 text-white' : ''}`}>
-                    <th scope="row" className={`px-2 py-2 ${current ? 'font-semibold' : 'font-normal'}`}>
-                      {label}
-                      {current && <span className="ml-2 font-semibold text-blue-200">Next</span>}
-                      {isDone(step) && <span className="ml-2 text-emerald-200">Done</span>}
-                    </th>
-                    <td className="px-2 text-right tabular-nums">{shards(step)}</td>
-                    <td className="px-2 text-right tabular-nums">{cores(step)}</td>
-                    <td className="px-2">{step.benefit}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+            )}
+            <MountUpgradeSteps {...props} grade={tab} />
+          </>
+        )}
       </Modal>
+    </>
+  )
+}
+
+function MountUpgradeSteps({ grade, ...props }: Props & { grade: Grade }) {
+  const {
+    levels, limitBoosts, unlocked, selectedMount,
+    onLevelChange, onLimitBoostChange, onSelectMount, onUnlockedChange,
+  } = props
+  const steps = grade === 'Legendary' ? legendarySteps(props) : basicSteps(BASIC_MOUNTS[grade])
+
+  const progressFor = (step: UpgradeStep) => step.action === 'boost' ? limitBoosts[step.mount] ?? 0 : levels[step.mount]
+  const isDone = (step: UpgradeStep) => {
+    if (step.action === 'equip') return selectedMount === step.mount
+    if (step.action === 'unlock') return unlocked[step.mount]
+    if (step.action === 'boost' && !canLimitBoost(step.mount, levels[step.mount])) return false
+    return unlocked[step.mount] && progressFor(step) >= step.to
+  }
+  const next = steps.find((step) => !isDone(step))
+  const shards = (step: UpgradeStep, currentLevel?: number) => costForStep(
+    step.action === 'boost' ? LIMIT_BOOST_SHARD_COSTS : SHARDS[grade], step, currentLevel,
+  )
+  const cores = (step: UpgradeStep, currentLevel?: number) => grade === 'Legendary' && step.action !== 'boost'
+    ? costForStep(LEGENDARY_CORES, step, currentLevel)
+    : 0
+
+  function recordStep(step: UpgradeStep) {
+    if (step.action === 'unlock') onUnlockedChange(step.mount, true)
+    else if (step.action === 'equip') onSelectMount(step.mount)
+    else if (step.action === 'boost') onLimitBoostChange(step.mount, step.to)
+    else onLevelChange(step.mount, step.to)
+  }
+
+  return (
+    <>
+      <section aria-label="Next recommended step" aria-live="polite" className="mb-4 rounded-lg border border-accent/70 bg-accent/15 p-3 sm:p-4">
+        {next ? (
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-blue-200">Recommended next</p>
+              <h3 className="mt-1 text-base font-semibold text-white">{stepLabel(next)}</h3>
+              <p className="mt-1 text-sm text-gray-200">{next.benefit}</p>
+              {next.action !== 'equip' && (
+                <p className="mt-1 text-xs font-semibold text-blue-100">
+                  {shards(next, progressFor(next))} shards · {cores(next, progressFor(next))} cores required
+                </p>
+              )}
+            </div>
+            <button type="button" className="app-button px-3 py-1.5 text-xs" onClick={() => recordStep(next)}>
+              {next.action === 'equip' ? 'Equip in optimizer' : next.action === 'boost' ? 'Record Limit Boost' : `Record ${next.action}`}
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm font-semibold text-white">All {grade.toLowerCase()} steps complete</p>
+        )}
+      </section>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs text-gray-300">
+          <caption className="pb-2 text-left text-gray-300">
+            Suggested upgrade order. Record upgrades after you make them in game. Costs are per step.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" className="px-2 pb-1">Step</th>
+              <th scope="col" className="px-2 pb-1 text-right">Shards</th>
+              <th scope="col" className="px-2 pb-1 text-right">Cores</th>
+              <th scope="col" className="px-2 pb-1">Benefit</th>
+            </tr>
+          </thead>
+          <tbody>
+            {steps.map((step) => {
+              const label = stepLabel(step)
+              const current = step === next
+              return (
+                <tr key={label} className={`border-t border-bg-line/70 ${current ? 'bg-accent/20 text-white' : ''}`}>
+                  <th scope="row" className={`px-2 py-2 ${current ? 'font-semibold' : 'font-normal'}`}>
+                    {label}
+                    {current && <span className="ml-2 font-semibold text-blue-200">Next</span>}
+                    {isDone(step) && <span className="ml-2 text-emerald-200">Done</span>}
+                  </th>
+                  <td className="px-2 text-right tabular-nums">{shards(step)}</td>
+                  <td className="px-2 text-right tabular-nums">{cores(step)}</td>
+                  <td className="px-2">{step.benefit}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
     </>
   )
 }
