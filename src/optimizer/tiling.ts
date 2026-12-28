@@ -82,7 +82,7 @@ export function enumerateDistributions(
 
 /**
  * Necessary condition for `dist` to tile the board with **zero empty cells**
- * (a full board). Under a checkerboard coloring, an 8×cols board splits into
+ * (a full board). Under a checkerboard coloring, an even-height board splits into
  * equal black/white halves; every tetromino except T covers 2 black + 2 white,
  * while each T covers 3 of one color and 1 of the other (imbalance ±2). For the
  * imbalances to cancel to zero, the number of T pieces must be even. This only
@@ -93,21 +93,20 @@ export function enumerateDistributions(
  * `false` result means "provably cannot fully tile", so skipping it loses no
  * optimal solution.
  */
-export function fullBoardTilingPossible(dist: ShapeCounts, cols: number): boolean {
-  if (totalShapeCells(dist) !== boardBits(cols)) return true
+export function fullBoardTilingPossible(dist: ShapeCounts, cols: number, rows = BOARD_ROWS): boolean {
+  if (totalShapeCells(dist) !== boardBits(cols, rows)) return true
   return dist.T % 2 === 0
 }
 
 const CELL_BIT_MASKS: Map<number, bigint[]> = new Map()
 
 /** Precomputed `1n << cell` for every cell of a `cols`-wide board. */
-function cellBitMasks(cols: number): bigint[] {
-  const cached = CELL_BIT_MASKS.get(cols)
+function cellBitMasks(totalCells: number): bigint[] {
+  const cached = CELL_BIT_MASKS.get(totalCells)
   if (cached) return cached
-  const n = boardBits(cols)
-  const arr: bigint[] = new Array(n)
-  for (let i = 0; i < n; i++) arr[i] = 1n << BigInt(i)
-  CELL_BIT_MASKS.set(cols, arr)
+  const arr: bigint[] = new Array(totalCells)
+  for (let i = 0; i < totalCells; i++) arr[i] = 1n << BigInt(i)
+  CELL_BIT_MASKS.set(totalCells, arr)
   return arr
 }
 
@@ -117,20 +116,21 @@ const PLACEMENTS_COVERING_CELL: Map<
 > = new Map()
 
 /**
- * Index of placements by **every** cell index they cover, per cols. Lets the
+ * Index of placements by **every** cell index they cover at each board size. Lets the
  * MRV exact-cover search branch on an arbitrary target cell (the most
  * constrained one) rather than always the lowest empty one.
  */
 function placementsCoveringCell(
   shape: ShapeKey,
   cols: number,
+  rows: number,
 ): Map<number, ShapePlacement[]> {
-  const cacheKey = `${shape}|${cols}`
+  const cacheKey = `${shape}|${cols}|${rows}`
   const cached = PLACEMENTS_COVERING_CELL.get(cacheKey)
   if (cached) return cached
   const map = new Map<number, ShapePlacement[]>()
-  const masks = cellBitMasks(cols)
-  for (const pl of placementsForShape(shape, cols)) {
+  const masks = cellBitMasks(boardBits(cols, rows))
+  for (const pl of placementsForShape(shape, cols, rows)) {
     for (let cell = 0; cell < masks.length; cell++) {
       if ((pl.mask & masks[cell]) !== 0n) {
         let list = map.get(cell)
@@ -179,6 +179,7 @@ const TILE_NODE_BUDGET = 200_000
 const DEADLINE_CHECK_INTERVAL = 4096
 
 export interface TileOptions {
+  rows?: number
   /**
    * Abort the search once `performance.now()` passes this timestamp, returning
    * the best tiling found so far (or null). Lets a single call respect the
@@ -212,12 +213,13 @@ export function searchTiling(
   targetLines: number = BOARD_ROWS,
   opts: TileOptions = {},
 ): TileSearchResult {
+  const rows = opts.rows ?? BOARD_ROWS
   const cellsToPlace = totalShapeCells(dist)
-  const totalCells = boardBits(cols)
+  const totalCells = boardBits(cols, rows)
   if (cellsToPlace > totalCells) return { result: null, complete: true }
 
   // Provable infeasibility skip: a full board with an odd T-count can't tile.
-  if (!fullBoardTilingPossible(dist, cols)) return { result: null, complete: true }
+  if (!fullBoardTilingPossible(dist, cols, rows)) return { result: null, complete: true }
 
   const nodeBudget = opts.nodeBudget ?? TILE_NODE_BUDGET
   const deadline = opts.deadline ?? Infinity
@@ -225,7 +227,7 @@ export function searchTiling(
   const geometricMaxLines = Math.floor(cellsToPlace / cols)
   const effectiveTarget = Math.min(targetLines, geometricMaxLines)
   const rowMasks = fullRowMasks(cols)
-  const bitMasks = cellBitMasks(cols)
+  const bitMasks = cellBitMasks(totalCells)
   const emptyCells = totalCells - cellsToPlace
 
   const remaining: ShapeCounts = { ...dist }
@@ -237,7 +239,7 @@ export function searchTiling(
   let stopReason: TileSearchResult['stopReason']
 
   function record(occ: bigint): void {
-    const lines = countFullRows(occ, cols)
+    const lines = countFullRows(occ, cols, rows)
     if (lines > bestLines) {
       bestLines = lines
       best = { slots: slots.slice(), mask: occ, lines }
@@ -254,7 +256,7 @@ export function searchTiling(
   function maxLinesFromState(occ: bigint, remainingCells: number): number {
     let alreadyFull = 0
     const cellsNeededPerRow: number[] = []
-    for (let r = 0; r < BOARD_ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       const cellsInRow = popcount(occ & rowMasks[r])
       if (cellsInRow === cols) alreadyFull++
       else cellsNeededPerRow.push(cols - cellsInRow)
@@ -324,7 +326,7 @@ export function searchTiling(
       let count = emptyBudget > 0 ? 1 : 0
       for (const shape of SHAPE_KEYS) {
         if (remaining[shape] === 0) continue
-        const pls = placementsCoveringCell(shape, cols).get(cell)
+        const pls = placementsCoveringCell(shape, cols, rows).get(cell)
         if (!pls) continue
         for (const pl of pls) {
           if ((decided & pl.mask) === 0n) count++
@@ -342,7 +344,7 @@ export function searchTiling(
     for (const shape of SHAPE_KEYS) {
       if (stop) break
       if (remaining[shape] === 0) continue
-      const pls = placementsCoveringCell(shape, cols).get(bestCell)
+      const pls = placementsCoveringCell(shape, cols, rows).get(bestCell)
       if (!pls) continue
       remaining[shape]--
       for (const pl of pls) {

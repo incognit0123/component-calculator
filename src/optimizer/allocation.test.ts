@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { BOARD_SPECS } from '../data/boards'
 import { BUFF_TABLE } from '../data/buffTable'
 import { MOUNTS, syncRateFor } from '../data/mounts'
 import { SHAPE_ROTATIONS } from '../data/shapes'
@@ -28,7 +29,7 @@ function expectValidBoards(result: OptimizerResult, inventory: Piece[]): void {
         expect(row).toBeGreaterThanOrEqual(0)
         expect(row).toBeLessThan(8)
         expect(col).toBeGreaterThanOrEqual(0)
-        expect(col).toBeLessThan(MOUNTS[board.mountKey].cols)
+        expect(col).toBeLessThan(BOARD_SPECS[board.mountKey].cols)
         expect(cells.has(`${row},${col}`)).toBe(false)
         cells.add(`${row},${col}`)
       }

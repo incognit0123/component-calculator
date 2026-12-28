@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { decodeConfig, encodeConfig } from './utils/config'
+import { decodeConfig, encodeConfig, MOUNT_LIMIT_BOOSTS_KEY, UNIVERSAL_MODULE_LEVEL_KEY } from './utils/config'
 import { MOUNT_KEYS, MOUNTS, type MountKey } from './data/mounts'
 import type { MountLevel } from './data/lineBonuses'
 import { zeroStats } from './data/stats'
@@ -48,7 +48,7 @@ describe('configuration compatibility', () => {
     const setupGuide = within(screen.getByRole('dialog', { name: 'Set up current stats' }))
     expect(setupGuide.getByRole('link', { name: 'Expo’s calculator' })).toHaveAttribute('href', 'https://sio-tools.exp0.dev/')
     const instructions = setupGuide.getByRole('list')
-    expect(instructions).toHaveTextContent('turn off every switch under Mounts, then expand Result')
+    expect(instructions).toHaveTextContent('turn off every mount under Mounts, set the Universal Component Module level to 0, then expand Result')
     expect(instructions).toHaveTextContent('Copy each percentage into the matching field in Current stats, or take a screenshot of Result and use Upload')
   })
 
@@ -90,6 +90,119 @@ describe('configuration compatibility', () => {
     expect(exported.startsWith('mount-opt:v10:')).toBe(true)
     expect(decodeConfig(exported)).toEqual(config)
     expect(JSON.parse(atob(exported.split(':')[2])).lv.ruinWarskitter).toBe(0)
+  })
+
+  it('round-trips Limit Boost in v11 exports and validates the saved levels', () => {
+    const config = { ...setup(), mountLimitBoosts: { ruinWarskitter: 10, doomsteed: 2 } }
+    const exported = encodeConfig(config)
+    expect(exported.startsWith('mount-opt:v11:')).toBe(true)
+    expect(decodeConfig(exported)).toEqual(config)
+    const payload = JSON.parse(atob(exported.split(':')[2]))
+    for (const lb of [{ ruinWarskitter: 11 }, { doomsteed: 1.5 }, { techHoverboard: 1 }]) {
+      expect(() => decodeConfig(wrap(11, { ...payload, lb }))).toThrow('Import string data is invalid.')
+    }
+  })
+
+  it('round-trips a module-only v11 setup and rejects invalid module levels', () => {
+    const config = { ...setup(), universalModuleLevel: 4 }
+    const exported = encodeConfig(config)
+    expect(exported.startsWith('mount-opt:v11:')).toBe(true)
+    expect(decodeConfig(exported)).toEqual(config)
+    const payload = JSON.parse(atob(exported.split(':')[2]))
+    expect(() => decodeConfig(wrap(11, { ...payload, um: 8 }))).toThrow('Import string data is invalid.')
+  })
+
+  it('records an eligible module unlock and optimizes its shared rows', async () => {
+    let onMessage: ((event: { data: WorkerMessage }) => void) | undefined
+    const postMessage = vi.fn()
+    vi.stubGlobal('Worker', class {
+      addEventListener(_type: string, listener: (event: { data: WorkerMessage }) => void) { onMessage = listener }
+      postMessage = postMessage
+      terminate = vi.fn()
+    })
+    const config = setup()
+    window.localStorage.setItem('mount-opt:mount-levels:v1', JSON.stringify({
+      ...config.mountLevels, electricScooter: 6, techHoverboard: 8,
+    }))
+    window.localStorage.setItem('mount-opt:unlocked-mounts:v1', JSON.stringify({
+      ...config.unlockedMounts, techHoverboard: true,
+    }))
+    window.localStorage.setItem('mount-opt:pieces:v1', JSON.stringify(
+      Array.from({ length: 20 }, (_, id) => ({ id: `module-${id}`, shape: 'I', quality: 'good', stat: 'skillDamage' })),
+    ))
+
+    render(<App />)
+    expect(screen.getByRole('region', { name: 'Universal Component Module' })).toHaveTextContent('465 Mount Energy · Locked')
+    fireEvent.click(screen.getByRole('button', { name: 'Upgrade guide' }))
+    const guide = within(screen.getByRole('dialog', { name: 'Mount upgrade guide' }))
+    fireEvent.click(guide.getByRole('button', { name: 'Universal Module' }))
+    const next = within(guide.getByRole('region', { name: 'Next module upgrade' }))
+    expect(next.getByText('440 Mount Energy · 1 Mount Core required')).toBeInTheDocument()
+    fireEvent.click(next.getByRole('button', { name: 'Record module unlock' }))
+    expect(window.localStorage.getItem(UNIVERSAL_MODULE_LEVEL_KEY)).toBe('1')
+    expect(next.getByRole('button', { name: 'Record module upgrade' })).toBeDisabled()
+    expect(next.getByText(/215 more Mount Energy needed/)).toBeInTheDocument()
+    fireEvent.click(guide.getByRole('button', { name: 'Close' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run optimizer' }))
+    const input = postMessage.mock.calls[0][0]
+    expect(input.universalModuleLevel).toBe(1)
+    const result = await solveAll(input.pieces, input.currentStats, input.mountConfigs, {
+      universalModuleLevel: input.universalModuleLevel,
+    })
+    act(() => onMessage!({ data: { type: 'done', result } }))
+    const module = result.boards.find((board) => board.mountKey === 'universalModule')!
+    expect(module).toMatchObject({ rows: 2, linesFilled: 2, syncRate: 100, isEquipped: false })
+    expect(module.placements).toHaveLength(6)
+    expect(new Set(result.boards.flatMap((board) => board.placements.map((piece) => piece.pieceId))).size).toBe(20)
+    expect(screen.getByRole('complementary', { name: 'Board coverage' })).toHaveTextContent('Total board capacity is 38 pieces.')
+    fireEvent.click(await screen.findByRole('button', { name: /Universal Component Module.*100% sync/ }))
+    expect(screen.getByText('2 lines filled · 6 pieces placed')).toBeInTheDocument()
+  })
+
+  it('uses the saved Limit Boost in runs and marks results stale when the guide records an upgrade', async () => {
+    let onMessage: ((event: { data: WorkerMessage }) => void) | undefined
+    const postMessage = vi.fn()
+    vi.stubGlobal('Worker', class {
+      addEventListener(_type: string, listener: (event: { data: WorkerMessage }) => void) { onMessage = listener }
+      postMessage = postMessage
+      terminate = vi.fn()
+    })
+    const config = setup()
+    window.localStorage.setItem('mount-opt:selected-mount:v1', JSON.stringify('ruinWarskitter'))
+    window.localStorage.setItem('mount-opt:mount-levels:v1', JSON.stringify({
+      ...config.mountLevels, ruinWarskitter: 8, netherflameStalker: 8, doomsteed: 8,
+    }))
+    window.localStorage.setItem('mount-opt:unlocked-mounts:v1', JSON.stringify({
+      ...config.unlockedMounts, ruinWarskitter: true, netherflameStalker: true, doomsteed: true,
+    }))
+    window.localStorage.setItem(MOUNT_LIMIT_BOOSTS_KEY, JSON.stringify({ doomsteed: 1 }))
+    window.localStorage.setItem('mount-opt:pieces:v1', JSON.stringify([
+      { id: 'one-piece', shape: 'I', quality: 'good', stat: 'skillDamage' },
+    ]))
+
+    render(<App />)
+    const boost = screen.getByRole('combobox', { name: 'Netherflame Stalker Limit Boost' })
+    fireEvent.change(boost, { target: { value: '2' } })
+    expect(within(boost.closest('label')!.parentElement!).getByText('207%')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Run optimizer' }))
+    const input = postMessage.mock.calls[0][0]
+    expect(input.mountConfigs).toContainEqual({
+      mountKey: 'netherflameStalker', mountLevel: 8, isEquipped: false, limitBoost: 2,
+    })
+    const result = await solveAll(input.pieces, input.currentStats, input.mountConfigs)
+    act(() => onMessage!({ data: { type: 'done', result } }))
+    expect(result.boards.find((board) => board.mountKey === 'netherflameStalker')?.syncRate).toBe(207)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upgrade guide' }))
+    const guide = within(screen.getByRole('dialog', { name: 'Mount upgrade guide' }))
+    const next = guide.getByRole('region', { name: 'Next recommended step' })
+    expect(next).toHaveTextContent('Netherflame Stalker to Limit Boost 3')
+    expect(next).toHaveTextContent('28 shards · 0 cores required')
+    fireEvent.click(within(next).getByRole('button', { name: 'Record Limit Boost' }))
+    expect(boost).toHaveValue('3')
+    expect(JSON.parse(window.localStorage.getItem(MOUNT_LIMIT_BOOSTS_KEY)!)).toEqual({ doomsteed: 1, netherflameStalker: 3 })
+    expect(screen.getByText('Stats or mount settings changed since this result.')).toBeInTheDocument()
   })
 
   it('preserves non-zero pre-mount Vulnerability in exports', () => {

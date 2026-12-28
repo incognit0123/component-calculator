@@ -1,3 +1,4 @@
+import type { BoardKey } from '../data/boards'
 import type { MountLevel } from '../data/lineBonuses'
 import type { MountKey } from '../data/mounts'
 import type { Piece, StatTotals } from '../data/types'
@@ -38,7 +39,7 @@ export interface BoardSolveResult {
   buffsFromLines: StatTotals
   linesFilled: number
   elapsedMs: number
-  mountKey: MountKey
+  mountKey: BoardKey
   truncated: boolean
   stopReason?: SearchStopReason
 }
@@ -49,9 +50,11 @@ export interface BoardSolveResult {
  * `syncRate` at display time when aggregating across boards.
  */
 export interface BoardResult {
-  mountKey: MountKey
+  mountKey: BoardKey
   mountLevel: MountLevel
   isEquipped: boolean
+  /** Unlocked row count for boards with a variable height. */
+  rows?: number
   /** Percentage. 100 for equipped, potentially higher for non-equipped mounts. */
   syncRate: number
   placements: Placement[]
@@ -73,6 +76,7 @@ export interface MountConfig {
   mountKey: MountKey
   mountLevel: MountLevel
   isEquipped: boolean
+  limitBoost?: number
 }
 
 export interface OptimizerInput {
@@ -85,6 +89,7 @@ export interface OptimizerInput {
    * by descending sync rate).
    */
   mountConfigs: MountConfig[]
+  universalModuleLevel?: number
   /** Per-board search budget, followed by a short allocation-refinement pass. */
   timeBudgetMs?: number
 }
@@ -112,7 +117,7 @@ export interface ProgressMessage {
   best: OptimizerResult
   explored: number
   /** Mount currently being optimized (when reported mid-orchestration). */
-  currentMountKey?: MountKey
+  currentMountKey?: BoardKey
   /**
    * Per-board completion fraction [0, 1] for the board currently being
    * optimized. Resets to 0 at the start of each board. Undefined when the

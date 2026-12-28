@@ -1,15 +1,21 @@
 import type { FullTimeLimit, OptimizeScope } from '../components/OptimizerPanel'
 import { MAX_MOUNT_LEVEL, type MountLevel } from '../data/lineBonuses'
-import { DEFAULT_MOUNT_KEY, isMountKey, MOUNT_KEYS, type MountKey } from '../data/mounts'
+import {
+  DEFAULT_MOUNT_KEY, isLegendaryMount, isMountKey, MAX_LIMIT_BOOST, MOUNT_KEYS,
+  type MountKey, type MountLimitBoostMap,
+} from '../data/mounts'
 import { QUALITIES } from '../data/qualities'
 import { SHAPE_KEYS } from '../data/shapes'
 import { STAT_KEYS, zeroStats } from '../data/stats'
 import type { Piece, StatTotals } from '../data/types'
+import { isUniversalModuleLevel } from '../data/universalModule'
 
 export const STATS_KEY = 'mount-opt:current-stats:v1'
 export const PIECES_KEY = 'mount-opt:pieces:v1'
 const LEGACY_MOUNT_LEVEL_KEY = 'mount-opt:mount-level:v1'
 export const MOUNT_LEVELS_KEY = 'mount-opt:mount-levels:v1'
+export const MOUNT_LIMIT_BOOSTS_KEY = 'mount-opt:limit-boosts:v1'
+export const UNIVERSAL_MODULE_LEVEL_KEY = 'mount-opt:universal-module-level:v1'
 export const SELECTED_MOUNT_KEY = 'mount-opt:selected-mount:v1'
 export const UNLOCKED_MOUNTS_KEY = 'mount-opt:unlocked-mounts:v1'
 export const OPTIMIZE_SCOPE_KEY = 'mount-opt:optimize-scope:v1'
@@ -25,6 +31,7 @@ const EXPORT_PREFIX_V7 = 'mount-opt:v7:'
 const EXPORT_PREFIX_V8 = 'mount-opt:v8:'
 const EXPORT_PREFIX_V9 = 'mount-opt:v9:'
 const EXPORT_PREFIX_V10 = 'mount-opt:v10:'
+const EXPORT_PREFIX_V11 = 'mount-opt:v11:'
 const PRE_RUIN_MOUNT_KEYS: readonly MountKey[] = [
   'electricScooter', 'techHoverboard', 'doomsteed', 'netherflameStalker',
 ]
@@ -37,6 +44,8 @@ export interface ExportedConfig {
   pieces: Piece[]
   selectedMountKey: MountKey
   mountLevels: MountLevelMap
+  mountLimitBoosts?: MountLimitBoostMap
+  universalModuleLevel?: number
   unlockedMounts: UnlockedMap
   optimizeScope: OptimizeScope
   fullTimeLimit: FullTimeLimit
@@ -122,9 +131,17 @@ export function encodeConfig(config: ExportedConfig): string {
     os: config.optimizeScope === 'allUnlocked' ? 'a' : 'e',
     t: [config.fullTimeLimit.enabled ? 1 : 0, config.fullTimeLimit.seconds],
   }
-  const json = JSON.stringify(compact)
+  const boosts = config.mountLimitBoosts ?? {}
+  const moduleLevel = config.universalModuleLevel ?? 0
+  const usesV11 = moduleLevel > 0 || Object.values(boosts).some((level) => level > 0)
+  const json = JSON.stringify(usesV11 ? {
+    ...compact,
+    version: 11,
+    lb: boosts,
+    ...(moduleLevel > 0 && { um: moduleLevel }),
+  } : compact)
   const base64 = bytesToBase64(new TextEncoder().encode(json))
-  return `${EXPORT_PREFIX_V10}${base64}`
+  return `${usesV11 ? EXPORT_PREFIX_V11 : EXPORT_PREFIX_V10}${base64}`
 }
 
 function isMountLevel(value: unknown): value is MountLevel {
@@ -138,6 +155,14 @@ function isMountLevel(value: unknown): value is MountLevel {
 
 export function isMountLevelMap(value: unknown): value is MountLevelMap {
   return hasMountLevels(value, MOUNT_KEYS)
+}
+
+export function isMountLimitBoostMap(value: unknown): value is MountLimitBoostMap {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) &&
+    Object.entries(value).every(([key, level]) =>
+      isMountKey(key) && isLegendaryMount(key) &&
+      typeof level === 'number' && Number.isInteger(level) && level >= 0 && level <= MAX_LIMIT_BOOST,
+    )
 }
 
 function hasMountLevels(value: unknown, keys: readonly MountKey[]): boolean {
@@ -553,13 +578,15 @@ function decodeV6Payload(parsed: Record<string, unknown>): ExportedConfig {
 
 function decodeModernPayload(
   parsed: Record<string, unknown>,
-  expectedVersion: 7 | 9 | 10 = 7,
+  expectedVersion: 7 | 9 | 10 | 11 = 7,
 ): ExportedConfig {
   const keys = expectedVersion === 7 ? PRE_RUIN_MOUNT_KEYS : MOUNT_KEYS
   const u = parsed.u as Record<string, unknown> | undefined
   const validShape =
     parsed.version === expectedVersion &&
-    (expectedVersion !== 10 || (isFiniteNumber(parsed.vu) && parsed.vu >= 0)) &&
+    (expectedVersion < 10 || (isFiniteNumber(parsed.vu) && parsed.vu >= 0)) &&
+    (expectedVersion !== 11 || (isMountLimitBoostMap(parsed.lb) &&
+      (parsed.um === undefined || isUniversalModuleLevel(parsed.um)))) &&
     Array.isArray(parsed.s) &&
     parsed.s.length === STAT_KEYS.length &&
     parsed.s.every((value) => isFiniteNumber(value)) &&
@@ -592,7 +619,7 @@ function decodeModernPayload(
     acc[key] = statValues[index]
     return acc
   }, zeroStats())
-  if (expectedVersion === 10) currentStats.vulnerability = parsed.vu as number
+  if (expectedVersion >= 10) currentStats.vulnerability = parsed.vu as number
   const pieces = (parsed.p as CompactPiece[]).map(([shape, quality, stat]) => ({
     id: crypto.randomUUID(),
     shape,
@@ -613,6 +640,9 @@ function decodeModernPayload(
     pieces,
     selectedMountKey,
     mountLevels,
+    ...(expectedVersion === 11 && Object.keys(parsed.lb as MountLimitBoostMap).length > 0 &&
+      { mountLimitBoosts: parsed.lb as MountLimitBoostMap }),
+    ...(expectedVersion === 11 && parsed.um !== undefined && { universalModuleLevel: parsed.um as number }),
     unlockedMounts,
     optimizeScope: parsed.os === 'a' ? 'allUnlocked' : 'equippedOnly',
     fullTimeLimit: { enabled: enabledFlag === 1, seconds },
@@ -624,6 +654,11 @@ export function decodeConfig(raw: string): ExportedConfig {
 }
 
 function decodeConfigPayload(raw: string): ExportedConfig {
+  if (raw.startsWith(EXPORT_PREFIX_V11)) {
+    const payload = raw.slice(EXPORT_PREFIX_V11.length).trim()
+    const parsed = JSON.parse(new TextDecoder().decode(base64ToBytes(payload))) as Record<string, unknown>
+    return decodeModernPayload(parsed, 11)
+  }
   if (raw.startsWith(EXPORT_PREFIX_V10)) {
     const payload = raw.slice(EXPORT_PREFIX_V10.length).trim()
     const parsed = JSON.parse(new TextDecoder().decode(base64ToBytes(payload))) as Record<string, unknown>

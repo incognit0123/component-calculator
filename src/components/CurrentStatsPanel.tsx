@@ -194,7 +194,8 @@ export function CurrentStatsPanel({ stats, onChange, onReset }: Props) {
         <ol className="list-decimal space-y-2 pl-5 pt-2 text-sm text-gray-200">
           <li>
             In <a href="https://sio-tools.exp0.dev/" target="_blank" rel="noreferrer" className="text-accent underline">Expo’s calculator</a>,{' '}
-            turn off every switch under <strong>Mounts</strong>, then expand <strong>Result</strong>.
+            turn off every mount under <strong>Mounts</strong>, set the <strong>Universal Component Module</strong> level to 0,
+            then expand <strong>Result</strong>.
           </li>
           <li>
             Copy each percentage into the matching field in <strong>Current stats</strong>, or take a screenshot of <strong>Result</strong> and use <strong>Upload</strong>.
