@@ -35,6 +35,19 @@ Pieces, current stats, mount settings, module level, and the optimization scope 
 
 You can export your full setup as a single string and import it on another device. Setups with Limit Boost or an unlocked module use `mount-opt:v11:…`. Other setups use `mount-opt:v10:…`. Imports from v1–v10 start at zero Limit Boost and module level. Imports from v1–v9 also default Vulnerability to zero, v1–v8 default Ruin to locked at level zero, and pre-v7 strings default Netherflame Stalker to locked. Retired search-mode preferences are ignored.
 
+## Importing components from the game
+
+Instead of entering pieces one by one, use **Import from game** in the inventory panel:
+
+1. In the game, uninstall all components, so the **Install Component** list holds every piece. Installed pieces don't show their stat without tapping each one.
+2. Open **Install Component** and start your phone's screen recorder.
+3. For each stat in the **Filter** menu: select it, then scroll slowly to the bottom of the list.
+4. Stop the recording and upload it. Screenshots also work for lists that fit on one screen.
+
+On Android you can let [the capture helper](tools/capture/README.md) do the tapping and recording over USB.
+
+The app reads the active filter's icon and each piece's shape and tier, follows the scroll so every piece is counted once, and opens **Bulk edit** with the result for you to check before applying. Stats you didn't record keep their current pieces. The recording is processed in your browser and never uploaded.
+
 ## Domain reference
 
 - **Component stats (8):** `critDamage`, `skillDamage`, `shieldDamage`, `toWeakened`, `toPoisoned`, `toChilled`, `laceration`, `toBosses`. **Vulnerability** is an additional player/mount stat; there are no Vulnerability components.
